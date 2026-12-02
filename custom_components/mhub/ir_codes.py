@@ -11,8 +11,14 @@ import re
 
 from homeassistant.exceptions import HomeAssistantError
 
-# Broadlink stores IR timings in ticks of 269/8192 ms.
+# Broadlink hardware timings: ticks of ~32.84 µs (python-broadlink's value).
 _BROADLINK_TICK_US = 269 / 8192 * 1000
+# SmartIR (and other LIRC/Pronto -> Broadlink converters) write ticks as
+# int(µs * 269 / 8192), i.e. ~30.45 µs per tick, and put the 0x0D 0x05 trailer
+# *after* the counted pulse data. Those packets are decoded with the exact
+# inverse so the code file's original timings come back, not 7-8% longer.
+_LIRC_TICK_US = 8192 / 269
+_TRAILER = b"\x0d\x05"
 _BROADLINK_IR = 0x26
 # Pronto "learned" code at 38 kHz (the usual consumer IR carrier).
 _PRONTO_FREQ_WORD = 0x006D
@@ -33,16 +39,23 @@ def _broadlink_to_durations(data: bytes) -> tuple[list[float], int]:
     if len(data) < 4 or data[0] != _BROADLINK_IR:
         raise ValueError("not a Broadlink IR code (RF codes can't be sent over IR)")
     repeats = data[1]
-    end = min(4 + int.from_bytes(data[2:4], "little"), len(data))
+    length = int.from_bytes(data[2:4], "little")
+    end = min(4 + length, len(data))
+    converted = data[end:end + 2] == _TRAILER
     index = 4
-    durations: list[float] = []
+    ticks: list[int] = []
     while index < end:
         value = data[index]
         index += 1
         if value == 0:
             value = int.from_bytes(data[index:index + 2], "big")
             index += 2
-        durations.append(value * _BROADLINK_TICK_US)
+        ticks.append(value)
+    if converted:
+        # int() rounded each value down; add half a tick to land in the middle.
+        durations = [(t + 0.5) * _LIRC_TICK_US for t in ticks]
+    else:
+        durations = [t * _BROADLINK_TICK_US for t in ticks]
     if len(durations) < 2:
         raise ValueError("Broadlink code has no timings")
     return durations, repeats
