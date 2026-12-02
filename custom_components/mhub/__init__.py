@@ -15,7 +15,7 @@ from .coordinator import MHUBDataUpdateCoordinator, snapshot_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS: list[str] = ["media_player", "number", "switch", "button", "sensor"]
+PLATFORMS: list[str] = ["media_player", "number", "switch", "button", "sensor", "remote"]
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -165,8 +165,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     _preregister_zone_devices(device_registry, entry, coordinator, hub_device, device_info)
 
+    # One-time move of the old YAML custom IR into this hub's options. Runs
+    # before the update listener exists, so it doesn't trigger a reload.
+    try:
+        from .custom_ir import async_import_yaml
+
+        await async_import_yaml(hass, entry)
+    except Exception:  # noqa: BLE001 - custom IR must never break setup
+        _LOGGER.warning("MHUB: importing custom IR from YAML failed", exc_info=True)
+
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
+    # Options (zone control, custom IR) apply straight away: reload on change.
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
 
     if not hass.services.has_service(DOMAIN, SERVICE_SEND_PRONTO_IR):
         async def _service_handler(call: ServiceCall) -> None:
@@ -180,6 +192,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
 
     return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

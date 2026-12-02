@@ -168,5 +168,15 @@ class MhubApi:
     async def send_pronto_ir(self, port_id: int, pronto_code: str) -> Any:
         return await self._post(f"/api/command/irpass/{port_id}/", {"irdata": pronto_code})
 
+    async def send_ir_checked(self, port_id: int, command_id: int | str) -> tuple[int, str]:
+        """Send a uControl IR command; return (HTTP status, body) for feedback."""
+        return await self._request("GET", f"http://{self._host}/api/command/ir/{port_id}/{command_id}/")
+
+    async def send_pronto_ir_checked(self, port_id: int, pronto_code: str) -> tuple[int, str]:
+        """Same request as send_pronto_ir; returns (HTTP status, body) for feedback."""
+        return await self._request(
+            "POST", f"http://{self._host}/api/command/irpass/{port_id}/", {"irdata": pronto_code}
+        )
+
     async def send_cec(self, output_id: str, cec_type: int, command_id: int | str) -> Any:
         return await self._post(f"/api/command/cec/{output_id}/{cec_type}/{command_id}/", {})

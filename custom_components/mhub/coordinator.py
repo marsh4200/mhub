@@ -356,6 +356,10 @@ class MHUBDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 if isinstance(pack, dict)
             },
             "cec": [[c.get("id"), c.get("label")] for c in dicts(data.get("cec_commands"))],
+            # Which outputs have an IR port (decides which IR remotes exist).
+            "ir_outputs": sorted(
+                {str(o).lower() for o in (data.get("ir_port_to_output") or {}).values()}
+            ),
             "power": "power" in power or "Power" in power,
         }
         raw = json.dumps(payload, sort_keys=True, default=str)
