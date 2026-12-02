@@ -15,7 +15,7 @@ from .coordinator import MHUBDataUpdateCoordinator, snapshot_store
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
-PLATFORMS: list[str] = ["media_player", "number", "switch", "button", "sensor"]
+PLATFORMS: list[str] = ["media_player", "number", "switch", "button", "sensor", "remote"]
 
 _LOGGER = logging.getLogger(__name__)
 
