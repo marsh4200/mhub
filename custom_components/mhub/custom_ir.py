@@ -1,8 +1,19 @@
+"""Custom IR commands: stored in Home Assistant, managed from the Configure menu.
+
+Commands are added, tested, edited and removed in the integration's Configure
+dialog (see config_flow.py). They live in this hub's config entry options under
+``custom_ir`` -- nothing to edit by hand, and HACS updates never touch them.
+
+The old ``mhub_custom_ir_devices.yaml`` is imported once, automatically, then
+renamed to ``.imported`` so nothing is lost and nothing loads twice.
+"""
 from __future__ import annotations
 
 import logging
 import os
 from pathlib import Path
+from typing import Any
+import uuid
 
 from homeassistant.components.button import ButtonEntity
 from homeassistant.config_entries import ConfigEntry
@@ -10,48 +21,102 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, SERVICE_SEND_PRONTO_IR
+from .ir_codes import _normalise_pronto
 
 _LOGGER = logging.getLogger(__name__)
 
-# Persistent custom IR store lives in the HA config root (e.g.
-# /config/mhub_custom_ir_devices.yaml), NOT inside the integration folder.
-# HACS deletes and re-copies custom_components/mhub/ on every update, which
-# used to wipe user-added custom IRs. Keeping the file in /config means it is
-# never touched by updates. The integration creates and seeds this file
-# automatically on first run, so users never have to make any file by hand.
 CUSTOM_IR_FILENAME = "mhub_custom_ir_devices.yaml"
-_EMPTY_TEMPLATE = "custom_ir_devices: []\n"
+OPT_CUSTOM_IR = "custom_ir"
+OPT_IMPORTED = "custom_ir_imported"
 
 
-def _ensure_persistent_file(config_path: str, bundled_path: str) -> None:
-    """Create the persistent custom IR file on first run (runs in executor).
+def custom_ir_commands(entry: ConfigEntry) -> list[dict[str, Any]]:
+    """This hub's custom IR commands: [{id, device, name, target, code}]."""
+    return [
+        c for c in entry.options.get(OPT_CUSTOM_IR, []) or []
+        if isinstance(c, dict) and c.get("device") and c.get("name") and c.get("target") and c.get("code")
+    ]
 
-    If the file already exists it is left completely untouched, so user entries
-    survive integration/HACS updates. On first run it is seeded from the older
-    in-folder file if that one still holds entries (one-time migration),
-    otherwise from an empty template.
-    """
-    if os.path.exists(config_path):
+
+def new_command_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _read_yaml_devices(config_path: str, bundled_path: str) -> list[dict[str, Any]]:
+    """Old YAML custom IR devices (runs in executor)."""
+    from homeassistant.util import yaml
+
+    for path in (config_path, bundled_path):
+        if not os.path.exists(path):
+            continue
+        try:
+            data = yaml.load_yaml(path) or {}
+        except Exception as exc:  # noqa: BLE001 - a broken file must not block setup
+            _LOGGER.error("Could not read %s for import: %s", path, exc)
+            continue
+        devices = data.get("custom_ir_devices") if isinstance(data, dict) else None
+        if devices:
+            return [d for d in devices if isinstance(d, dict)]
+    return []
+
+
+def _rename_imported(config_path: str) -> None:
+    if not os.path.exists(config_path):
         return
+    target = config_path + ".imported"
+    if os.path.exists(target):
+        target = f"{config_path}.imported-{uuid.uuid4().hex[:6]}"
+    os.rename(config_path, target)
+    _LOGGER.info("Custom IR imported; old file kept as %s", target)
 
-    seed = _EMPTY_TEMPLATE
-    try:
-        if os.path.exists(bundled_path):
-            with open(bundled_path, "r", encoding="utf-8") as handle:
-                content = handle.read()
-            # Only carry the old in-folder file over if it actually holds
-            # devices, migrating any pre-existing hand-added entries.
-            if content.strip() and content.strip() != "custom_ir_devices: []":
-                seed = content
-    except Exception as exc:  # best effort seed only
-        _LOGGER.warning("Could not read bundled custom IR file for migration: %s", exc)
 
-    try:
-        with open(config_path, "w", encoding="utf-8") as handle:
-            handle.write(seed)
-        _LOGGER.info("Created persistent custom IR file at %s", config_path)
-    except Exception as exc:
-        _LOGGER.error("Could not create custom IR file %s: %s", config_path, exc)
+async def async_import_yaml(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """One-time move of the old YAML custom IR into this hub's options."""
+    config_path = hass.config.path(CUSTOM_IR_FILENAME)
+
+    if not entry.options.get(OPT_IMPORTED):
+        bundled_path = str(Path(__file__).parent / "custom_ir_devices.yaml")
+        devices = await hass.async_add_executor_job(_read_yaml_devices, config_path, bundled_path)
+
+        commands = list(entry.options.get(OPT_CUSTOM_IR, []) or [])
+        seen = {(c.get("device", "").lower(), c.get("name", "").lower()) for c in commands}
+        added = 0
+        for device in devices:
+            device_name, target = device.get("name"), device.get("target")
+            if not device_name or not target:
+                continue
+            if device.get("mhub") and device.get("mhub") != entry.title:
+                continue
+            for button in device.get("buttons", []) or []:
+                name, code = button.get("name"), button.get("pronto_code")
+                if not name or not code:
+                    continue
+                key = (str(device_name).lower(), str(name).lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                commands.append({
+                    "id": new_command_id(),
+                    "device": str(device_name),
+                    "name": str(name),
+                    "target": str(target).lower(),
+                    "code": _normalise_pronto(str(code)) or str(code).strip(),
+                })
+                added += 1
+
+        hass.config_entries.async_update_entry(
+            entry, options={**entry.options, OPT_CUSTOM_IR: commands, OPT_IMPORTED: True}
+        )
+        if added:
+            _LOGGER.info("Imported %s custom IR command(s) from %s into %s", added, CUSTOM_IR_FILENAME, entry.title)
+
+    # Retire the file once every MHUB has taken its share.
+    entries = hass.config_entries.async_entries(DOMAIN)
+    if entries and all(e.options.get(OPT_IMPORTED) for e in entries):
+        try:
+            await hass.async_add_executor_job(_rename_imported, config_path)
+        except OSError as exc:
+            _LOGGER.warning("Could not rename %s: %s", CUSTOM_IR_FILENAME, exc)
 
 
 async def async_setup_custom_ir_buttons(
@@ -60,71 +125,23 @@ async def async_setup_custom_ir_buttons(
     async_add_entities: AddEntitiesCallback,
     coordinator,
 ) -> None:
-    """Create optional custom Pronto IR buttons from the persistent YAML."""
-
-    config_file = Path(hass.config.path(CUSTOM_IR_FILENAME))
-    bundled_file = Path(__file__).parent / "custom_ir_devices.yaml"
-
-    # Auto-create (and migrate) the persistent file on first run. Existing
-    # files are left untouched so custom IRs are never lost on update.
-    await hass.async_add_executor_job(
-        _ensure_persistent_file, str(config_file), str(bundled_file)
-    )
-
-    if not config_file.exists():
-        return
-
-    try:
-        from homeassistant.util import yaml
-
-        config = await hass.async_add_executor_job(yaml.load_yaml, str(config_file))
-    except Exception as exc:
-        _LOGGER.error("Failed to load %s: %s", CUSTOM_IR_FILENAME, exc)
-        return
-
-    devices = (config or {}).get("custom_ir_devices", [])
+    """One button per custom IR command, grouped by device."""
     entities: list[ButtonEntity] = []
-
-    for device in devices:
-        device_name = device.get("name")
-        target = device.get("target")
-        buttons = device.get("buttons", [])
-        mhub_filter = device.get("mhub")
-
-        if mhub_filter and mhub_filter != config_entry.title:
-            continue
-        if not device_name or not target or not buttons:
-            continue
-
+    for command in custom_ir_commands(config_entry):
+        device_name = command["device"]
         device_key = device_name.lower().replace(" ", "_").replace("/", "_")
         device_identifier = (DOMAIN, f"{config_entry.entry_id}_custom_ir_{device_key}")
-
-        via_device = None
-        if str(target).startswith("output_"):
-            output_letter = str(target).replace("output_", "").lower()
-            zone_id = (coordinator.data.get("output_to_zone", {}) or {}).get(output_letter)
-            if zone_id:
-                via_device = (DOMAIN, f"{config_entry.entry_id}_{zone_id}")
-
-        for button_config in buttons:
-            button_name = button_config.get("name")
-            pronto_code = button_config.get("pronto_code")
-            if not button_name or not pronto_code:
-                continue
-
-            entities.append(
-                CustomIRButton(
-                    coordinator,
-                    config_entry,
-                    device_identifier,
-                    device_name,
-                    target,
-                    button_name,
-                    pronto_code,
-                    via_device,
-                )
+        entities.append(
+            CustomIRButton(
+                coordinator,
+                config_entry,
+                device_identifier,
+                device_name,
+                command["target"],
+                command["name"],
+                command["code"],
             )
-
+        )
     if entities:
         async_add_entities(entities)
 

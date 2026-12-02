@@ -29,8 +29,17 @@
   "options": {
     "step": {
       "init": {
+        "title": "MHUB options",
+        "description": "What would you like to set up?",
+        "menu_options": {
+          "zones": "Zone control methods",
+          "custom_ir_add": "Add custom IR command",
+          "custom_ir_manage": "Edit or remove custom IR"
+        }
+      },
+      "zones": {
         "title": "Zone Control Setup",
-        "description": "Choose how each zone should be controlled:\n\n{zone_list}\n\nUse IR for zones connected through a uControl pack. Use CEC for HDMI-CEC control. Choose None if you do not want button controls created for that zone.\n\nSave your changes, then reload the integration to apply them.",
+        "description": "Choose how each zone should be controlled:\n\n{zone_list}\n\nUse IR for zones connected through a uControl pack. Use CEC for HDMI-CEC control. Choose None if you do not want button controls created for that zone.\n\nChanges apply as soon as you save.",
         "data": {}
       },
       "zone_commands": {
@@ -39,7 +48,75 @@
         "data": {
           "commands": "Commands"
         }
+      },
+      "custom_ir_add": {
+        "title": "Add custom IR command",
+        "description": "Add an IR command that the MHUB sends from one of its outputs or inputs. It appears as a button, and can also be sent by name through that zone's IR remote.",
+        "data": {
+          "device": "Device",
+          "name": "Command name",
+          "target": "Send from",
+          "code": "IR code",
+          "test": "Send it once to test before saving"
+        },
+        "data_description": {
+          "device": "Pick a device to add this command to, or type a new name (for example Lounge fan). Commands for the same device appear as buttons on one device.",
+          "name": "What the button is called, for example Power or Speed up.",
+          "target": "The output (zone) or input whose IR emitter sends the code.",
+          "code": "Paste a Pronto code (starts with 0000) or a Broadlink code (with or without b64:). Broadlink codes are converted to Pronto when saved.",
+          "test": "Fires the code once so you can check the device responds before it is saved."
+        }
+      },
+      "custom_ir_edit": {
+        "title": "Edit custom IR command",
+        "description": "Change this command, or tick Delete to remove it.",
+        "data": {
+          "device": "Device",
+          "name": "Command name",
+          "target": "Send from",
+          "code": "IR code",
+          "test": "Send it once to test before saving",
+          "delete": "Delete this command"
+        },
+        "data_description": {
+          "device": "Pick a device to add this command to, or type a new name (for example Lounge fan). Commands for the same device appear as buttons on one device.",
+          "name": "What the button is called, for example Power or Speed up.",
+          "target": "The output (zone) or input whose IR emitter sends the code.",
+          "code": "Paste a Pronto code (starts with 0000) or a Broadlink code (with or without b64:). Broadlink codes are converted to Pronto when saved.",
+          "test": "Fires the changed code once so you can check it before saving.",
+          "delete": "Removes the command and its button. Nothing else is changed."
+        }
+      },
+      "custom_ir_manage": {
+        "title": "Edit or remove custom IR",
+        "description": "Choose a command to change or delete.",
+        "data": {
+          "command": "Command"
+        }
+      },
+      "custom_ir_test": {
+        "title": "Did it work?",
+        "description": "Sent {name} for {device} from {target}. The MHUB replied {reply}.\n\nDid the device respond?",
+        "menu_options": {
+          "custom_ir_save": "Yes, save it",
+          "custom_ir_resend": "Send it again",
+          "custom_ir_back": "No, go back and change it"
+        }
       }
+    },
+    "error": {
+      "required": "This field is required.",
+      "duplicate": "This device already has a command with that name.",
+      "invalid_code": "That isn't a Pronto or Broadlink IR code. Check you copied the whole code.",
+      "broadlink_rf": "That's a Broadlink RF (radio) code. The MHUB can only send IR.",
+      "no_ir_port": "That output or input has no IR port on the MHUB right now.",
+      "send_failed": "The MHUB didn't accept the code ({reply}). Check the code and try again.",
+      "not_loaded": "The MHUB isn't loaded right now. Try again in a moment."
+    },
+    "abort": {
+      "not_loaded": "The MHUB isn't loaded right now. Try again in a moment.",
+      "no_custom_ir": "There are no custom IR commands yet. Use Add custom IR command first.",
+      "no_ir_ports": "This MHUB isn't reporting any IR ports yet. Check its IR setup in uControl, then try again."
     }
   }
 }
