@@ -4,10 +4,12 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.switch import SwitchEntity
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import slugify
 
 from .const import DOMAIN
+from .output_entity import MHUBOutputZoneMixin, migrate_unique_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,14 +23,21 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
     # Per-output mute
     for output_id, output_label in outputs.items():
-        entities.append(MHUBZoneMute(coordinator, output_id, output_label))
+        entities.append(MHUBZoneMute(coordinator, entry.entry_id, output_id, output_label))
 
     # Group mute (AUDIO/MZMA)
     for g in coordinator.groups():
         gid = g.get("group_id")
         label = g.get("group_label") or g.get("label") or f"Group {gid}"
         if gid is not None:
-            entities.append(MHUBGroupMute(coordinator, str(gid), str(label)))
+            entities.append(MHUBGroupMute(coordinator, entry.entry_id, str(gid), str(label)))
+
+    # Older versions used unique_ids without the hub's entry_id; move them over
+    # so existing entity_ids, names and history are kept.
+    migrate_unique_ids(
+        hass, entry, "switch",
+        [(e.legacy_unique_id, e.unique_id) for e in entities],
+    )
 
     # Global system power (if API is supported)
     if coordinator.model_info.get("supports_power_api", False):
@@ -37,24 +46,26 @@ async def async_setup_entry(hass, entry, async_add_entities):
     async_add_entities(entities, True)
 
 
-class MHUBZoneMute(CoordinatorEntity, SwitchEntity):
-    """Per-output mute switch."""
+class MHUBZoneMute(MHUBOutputZoneMixin, CoordinatorEntity, SwitchEntity):
+    """Per-output mute switch, shown on its zone's device."""
 
-    def __init__(self, coordinator, output_id: str, name: str) -> None:
+    # With has_entity_name the friendly name becomes "<zone> Mute".
+    _attr_name = "Mute"
+
+    def __init__(self, coordinator, entry_id: str, output_id: str, name: str) -> None:
         super().__init__(coordinator)
         self.coordinator = coordinator
+        self._entry_id = entry_id
         self._output_id = str(output_id).lower()
-        self._attr_name = f"{name} Mute"
-        self._attr_unique_id = f"mhub_mute_{self._output_id}"
+        self._output_label = name
+        self.legacy_unique_id = f"mhub_mute_{self._output_id}"
+        self._attr_unique_id = f"{entry_id}_mute_{self._output_id}"
         self._attr_icon = "mdi:volume-off"
 
     @property
     def is_on(self) -> bool:
-        for zone in self.coordinator.zones():
-            for state in zone.get("state", []) or []:
-                if str(state.get("output_id")).lower() == self._output_id:
-                    return bool(state.get("mute", False))
-        return False
+        state = self._find_output_state()
+        return bool(state.get("mute", False)) if state else False
 
     async def async_turn_on(self, **kwargs) -> None:
         await self._set_mute(True)
@@ -75,13 +86,16 @@ class MHUBGroupMute(CoordinatorEntity, SwitchEntity):
 
     _attr_icon = "mdi:volume-mute"
 
-    def __init__(self, coordinator, group_id: str, label: str) -> None:
+    def __init__(self, coordinator, entry_id: str, group_id: str, label: str) -> None:
         super().__init__(coordinator)
         self.coordinator = coordinator
         self._gid = str(group_id)
         self._label = label
         self._attr_name = f"{label} Group Mute"
-        self._attr_unique_id = f"mhub_group_mute_{slugify(self._gid + '_' + label)}"
+        self.legacy_unique_id = f"mhub_group_mute_{slugify(self._gid + '_' + label)}"
+        self._attr_unique_id = f"{entry_id}_group_mute_{slugify(self._gid + '_' + label)}"
+        # Groups span zones, so they live on the hub device itself.
+        self._attr_device_info = DeviceInfo(identifiers={(DOMAIN, entry_id)})
 
     @property
     def is_on(self) -> bool:

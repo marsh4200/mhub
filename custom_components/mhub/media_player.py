@@ -42,6 +42,9 @@ class _BaseMHUBPlayer(CoordinatorEntity, MediaPlayerEntity):
 
     _attr_device_class = "tv"
 
+    # 5% per volume up/down press (HA's default is 10%).
+    _attr_volume_step = 0.05
+
     def _update_sources_from_coordinator(self) -> None:
         labels = self.coordinator.video_input_labels()
 
@@ -206,3 +209,55 @@ class MHUBOutputEntity(_BaseMHUBPlayer):
 
     async def async_select_source(self, source: str) -> None:
         await self._switch_output_to_source(self._output_id, source)
+
+    # ── Volume / mute ───────────────────────────────────────────────────
+    # Only offered when the hub actually reports volume/mute for this output,
+    # so video-only MHUBs don't grow a slider that does nothing.
+
+    @property
+    def supported_features(self) -> MediaPlayerEntityFeature:
+        features = self._attr_supported_features
+        state = self._find_state_for_output(self._output_id) or {}
+        if state.get("volume") is not None:
+            features |= MediaPlayerEntityFeature.VOLUME_SET | MediaPlayerEntityFeature.VOLUME_STEP
+        if state.get("mute") is not None:
+            features |= MediaPlayerEntityFeature.VOLUME_MUTE
+        return features
+
+    @property
+    def volume_level(self) -> float | None:
+        state = self._find_state_for_output(self._output_id) or {}
+        try:
+            return max(0.0, min(1.0, int(state["volume"]) / 100))
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    @property
+    def is_volume_muted(self) -> bool | None:
+        state = self._find_state_for_output(self._output_id) or {}
+        mute = state.get("mute")
+        return None if mute is None else bool(mute)
+
+    async def async_set_volume_level(self, volume: float) -> None:
+        vol = int(round(max(0.0, min(1.0, volume)) * 100))
+        url = f"{self.coordinator.base_url}/control/volume/{self._output_id}/{vol}/"
+        await self.coordinator.api.command(url, f"volume {self._output_id.upper()} -> {vol}")
+        await self.coordinator.async_request_refresh()
+
+    async def async_volume_up(self) -> None:
+        await self._step_volume(+1)
+
+    async def async_volume_down(self) -> None:
+        await self._step_volume(-1)
+
+    async def _step_volume(self, direction: int) -> None:
+        current = self.volume_level
+        if current is None:
+            return
+        await self.async_set_volume_level(current + direction * self._attr_volume_step)
+
+    async def async_mute_volume(self, mute: bool) -> None:
+        state = "true" if mute else "false"
+        url = f"{self.coordinator.base_url}/control/mute/{self._output_id}/{state}/"
+        await self.coordinator.api.command(url, f"mute {self._output_id.upper()} {state}")
+        await self.coordinator.async_request_refresh()

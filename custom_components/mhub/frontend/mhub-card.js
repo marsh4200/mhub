@@ -1193,14 +1193,21 @@
         );
       });
 
-      /* Mute switch: switch.{slug}_mute */
+      /* Mute switch: switch.{slug}_mute, else the mute switch for this output
+         letter (named after the output, not the zone, on older installs). */
       const muteSwitch = all.find(function(s){
         return s.entity_id === ("switch." + slug + "_mute");
+      }) || all.find(function(s){
+        return s.entity_id.startsWith("switch.") && s.entity_id.endsWith("_mute") &&
+          (s.attributes.output || "").toLowerCase() === outLetter;
       });
 
-      /* Volume number: number.{slug}_volume */
+      /* Volume number: number.{slug}_volume, else by output letter (as above). */
       const volNum = all.find(function(s){
         return s.entity_id === ("number." + slug + "_volume");
+      }) || all.find(function(s){
+        return s.entity_id.startsWith("number.") && s.entity_id.endsWith("_volume") &&
+          (s.attributes.output || "").toLowerCase() === outLetter;
       });
 
       /* Sources live from media_player.source_list — populated by coordinator every 5s */
