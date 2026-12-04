@@ -17,6 +17,16 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 PLATFORMS: list[str] = ["media_player", "number", "switch", "button", "sensor", "remote"]
 
+# Native IR emitters need Home Assistant 2026.4+ (the infrared entity platform).
+# Checked without importing it, so older versions simply skip the platform.
+try:
+    import importlib.util as _importlib_util
+
+    if _importlib_util.find_spec("homeassistant.components.infrared") is not None:
+        PLATFORMS.append("infrared")
+except (ImportError, ValueError):
+    pass
+
 _LOGGER = logging.getLogger(__name__)
 
 SERVICE_SCHEMA = vol.Schema(
